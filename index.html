@@ -22,7 +22,7 @@ html,body{margin:0;height:100%;font:16px/1.4 -apple-system,BlinkMacSystemFont,"H
 .status b{color:var(--red)}
 .row{display:flex;gap:6px}
 .row .btn{flex:1;padding:0 6px}
-.hint{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 64px);z-index:999;margin-right:60px;background:rgba(26,26,26,.85);color:#fff;font-size:14px;padding:10px 12px;border-radius:10px}
+.hint{position:fixed;left:8px;right:112px;top:calc(env(safe-area-inset-top) + 64px);z-index:999;background:rgba(26,26,26,.85);color:#fff;font-size:14px;padding:10px 12px;border-radius:10px}
 .vtx{width:22px;height:22px;border-radius:50%;background:#fff;border:3px solid var(--red);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--red)}
 .vtx.first{background:var(--red);color:#fff}
 .me{width:16px;height:16px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,115,232,.4)}
@@ -101,6 +101,17 @@ input[type=file]{display:none}
   <div class="row">
     <button class="btn" id="al-cancel">やめる</button>
     <button class="btn main" id="al-ok">重なった</button>
+  </div>
+</div>
+
+<div class="modal" id="m-replace">
+  <div class="sheet">
+    <h2>今の点を消して作り直しますか？</h2>
+    <p>スクショから読み取ると、今打っている点は消えます。</p>
+    <div class="row">
+      <button class="btn" id="rep-cancel">戻る</button>
+      <button class="btn main" id="rep-ok">作り直す</button>
+    </div>
   </div>
 </div>
 
@@ -345,7 +356,9 @@ function placeOverlay(){
   ovEl.style.width=shot.iw*sc+'px';ovEl.style.height=shot.ih*sc+'px';
   ovEl.style.left=shot.left+'px';ovEl.style.top=shot.top+'px';
 }
-$('shot').onclick=()=>$('file').click();
+$('shot').onclick=()=>{if(path&&path.getLength())$('m-replace').classList.add('on');else $('file').click()};
+$('rep-cancel').onclick=()=>$('m-replace').classList.remove('on');
+$('rep-ok').onclick=()=>{$('m-replace').classList.remove('on');$('file').click()};
 $('file').onchange=e=>{
   const f=e.target.files[0];if(!f)return;
   const url=URL.createObjectURL(f);const img=new Image();
