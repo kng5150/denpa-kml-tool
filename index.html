@@ -35,10 +35,17 @@ html,body{margin:0;height:100%;font:16px/1.4 -apple-system,BlinkMacSystemFont,"H
 .sheet .row{margin-top:14px}
 .sheet p{font-size:14px;margin:8px 0}
 .toast{position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:3000;background:#1a1a1a;color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;display:none;max-width:90%;text-align:center}
+#ov{position:absolute;display:none;pointer-events:none;opacity:.5;z-index:5;transform-origin:0 0}
+.align{position:fixed;left:0;right:0;bottom:0;z-index:1100;display:none;padding:10px 10px calc(env(safe-area-inset-bottom) + 12px);background:#fff;border-top:1px solid var(--line)}
+.align.on{display:block}
+.align p{font-size:14px;margin:0 2px 8px}
+.align input[type=range]{width:100%;margin:0 0 10px}
+.align .row .btn{flex:1}
+input[type=file]{display:none}
 </style>
 </head>
 <body>
-<div id="mapwrap"><div id="map"></div></div>
+<div id="mapwrap"><div id="map"></div><img id="ov" alt=""></div>
 
 <div class="top">
   <input id="q" type="text" inputmode="decimal" placeholder="緯度,経度 を貼って移動（例 35.5413,139.5128）">
@@ -48,9 +55,11 @@ html,body{margin:0;height:100%;font:16px/1.4 -apple-system,BlinkMacSystemFont,"H
 <div class="side">
   <button class="btn" id="loc" title="現在地">現在地</button>
   <button class="btn" id="layer" title="地図の種類">写真</button>
+  <button class="btn" id="shot" title="スクショから作る">スクショ</button>
+  <input type="file" id="file" accept="image/*">
 </div>
 
-<div class="hint" id="hint">測定アプリの赤枠を見ながら、角を順番にタップしてください。点はドラッグで動かせます。線の途中の白い丸を引っぱると点を足せます。</div>
+<div class="hint" id="hint">測定アプリの赤枠を見ながら、角を順番にタップしてください。「スクショ」から測定アプリの画面を読み込むこともできます。点はドラッグで動かせます。線の途中の白い丸を引っぱると点を足せます。</div>
 
 <div class="bottom">
   <div class="status"><span>角：<b id="n">0</b> 点</span><span id="len">周囲 0 m</span></div>
@@ -82,6 +91,16 @@ html,body{margin:0;height:100%;font:16px/1.4 -apple-system,BlinkMacSystemFont,"H
       <button class="btn" id="clear-cancel">戻る</button>
       <button class="btn main" id="clear-ok">全部消す</button>
     </div>
+  </div>
+</div>
+
+<div class="align" id="align">
+  <p><b>地図のほうを動かして</b>、スクショの道路とぴったり重ねてください（2本指で拡大・縮小）。</p>
+  <label style="font-size:13px">スクショの濃さ</label>
+  <input type="range" id="op" min="20" max="85" value="50">
+  <div class="row">
+    <button class="btn" id="al-cancel">やめる</button>
+    <button class="btn main" id="al-ok">重なった</button>
   </div>
 </div>
 
@@ -125,7 +144,7 @@ window.initMap=function(){
   map=new google.maps.Map($('map'),{
     center:saved?.center||{lat:35.5413,lng:139.5128},zoom:saved?.zoom||16,
     mapTypeId:'roadmap',gestureHandling:'greedy',clickableIcons:false,
-    disableDefaultUI:true,zoomControl:true,
+    disableDefaultUI:true,zoomControl:true,isFractionalZoomEnabled:true,
     zoomControlOptions:{position:google.maps.ControlPosition.RIGHT_CENTER}
   });
   line=new google.maps.Polyline({map,strokeColor:RED,strokeWeight:4,editable:true});
@@ -136,6 +155,7 @@ window.initMap=function(){
   map.addListener('click',e=>path.push(e.latLng));
   map.addListener('idle',persist);
   line.addListener('rightclick',e=>{if(e.vertex!=null)path.removeAt(e.vertex)});
+  const ov=new google.maps.OverlayView();ov.onAdd=()=>{};ov.draw=()=>{};ov.onRemove=()=>{};ov.setMap(map);window.__proj=()=>ov.getProjection();
   ready=true;update();
 };
 window.gm_authFailure=function(){toast('地図を読み込めませんでした（地図のキーの設定を確認）')};
@@ -217,6 +237,145 @@ $('save-ok').onclick=()=>{
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
   toast(`${fname} を保存しました`);
   if(navigator.canShare&&navigator.canShare({files:[file]})){window.__shareFile=file;setTimeout(()=>$('m-share').classList.add('on'),600)}
+};
+
+// ===== スクショから作る =====
+function detectRed(data,w,h){
+  const N=w*h,red=new Uint8Array(N);
+  for(let i=0,p=0;i<N;i++,p+=4){
+    const r=data[p],g=data[p+1],b=data[p+2];
+    if(r>140&&g<100&&b<100&&r-g>80&&r-b>70)red[i]=1;
+  }
+  // 一番大きい赤のかたまり
+  const lab=new Int32Array(N).fill(-1);let best=-1,bestN=0;const sizes=[],diags=[];
+  const st=new Int32Array(N);
+  for(let i=0;i<N;i++){
+    if(!red[i]||lab[i]>=0)continue;
+    const id=sizes.length;let n=0,sp=0,x0=w,x1=0,y0=h,y1=0;st[sp++]=i;lab[i]=id;
+    while(sp){const c=st[--sp];n++;const x=c%w,y=(c-x)/w;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=w||yy>=h)continue;const k=yy*w+xx;if(red[k]&&lab[k]<0){lab[k]=id;st[sp++]=k}}}
+    sizes.push(n);diags.push(Math.hypot(x1-x0,y1-y0));if(n>bestN){bestN=n;best=id}
+  }
+  if(best<0||bestN<30)return null;
+  // 大きいかたまりを全部使う（線がアイコンや文字で途切れていても拾う）
+  const M=Math.max(w,h);const keep=sizes.map((n,j)=>n>=Math.max(20,bestN*0.04)&&diags[j]>=M*0.045);
+  const line=new Uint8Array(N);let pts=[];
+  for(let i=0;i<N;i++)if(lab[i]>=0&&keep[lab[i]]){line[i]=1;pts.push(i)}
+  // すき間を埋める（線を太らせる）。閉じた輪になるまで太さを上げる
+  const dilate=(src,R)=>{let d=src;for(let pass=0;pass<2;pass++){const out=new Uint8Array(N);
+      for(let y=0;y<h;y++){let run=0;for(let x=0;x<w;x++){/* 素朴な実装 */
+        let v=0;for(let q=-R;q<=R&&!v;q++){const xx=pass?x:x+q,yy=pass?y+q:y;if(xx>=0&&yy>=0&&xx<w&&yy<h&&d[yy*w+xx])v=1}out[y*w+x]=v}}
+      d=out}return d};
+  let R=0,dil=null,outside=null,inside=0;
+  for(const f of [0.02,0.035,0.05,0.07]){
+    R=Math.max(3,Math.round(Math.max(w,h)*f));dil=dilate(line,R);
+    outside=new Uint8Array(N);let sp=0;
+    const push=k=>{if(!dil[k]&&!outside[k]){outside[k]=1;st[sp++]=k}};
+    for(let x=0;x<w;x++){push(x);push((h-1)*w+x)}
+    for(let y=0;y<h;y++){push(y*w);push(y*w+w-1)}
+    while(sp){const c=st[--sp];const x=c%w,y=(c-x)/w;
+      if(x>0)push(c-1);if(x<w-1)push(c+1);if(y>0)push(c-w);if(y<h-1)push(c+w)}
+    inside=0;for(let i=0;i<N;i++)if(!outside[i]&&!dil[i])inside++;
+    if(inside>N*0.01)break;
+  }
+  let ring;
+  const closed=inside>N*0.01;
+  if(closed)ring=trace(i=>!outside[i],w,h);
+  else ring=hull(pts.map(i=>[i%w,(i-i%w)/w]));
+  if(!ring||ring.length<3)return null;
+  let poly=rdp(ring,Math.max(w,h)*0.012);
+  // 角を元の赤い線に吸い寄せる
+  poly=poly.map(([x,y])=>{let bd=1e9,bx=x,by=y;const S=R*2+4;
+    for(let yy=Math.max(0,y-S);yy<=Math.min(h-1,y+S);yy++)for(let xx=Math.max(0,x-S);xx<=Math.min(w-1,x+S);xx++){
+      if(line[yy*w+xx]){const d=(xx-x)**2+(yy-y)**2;if(d<bd){bd=d;bx=xx;by=yy}}}
+    return [bx,by]});
+  // 近すぎる点をまとめる
+  const minD=Math.max(w,h)*0.02,res=[];
+  for(const p of poly){if(!res.length||Math.hypot(p[0]-res[res.length-1][0],p[1]-res[res.length-1][1])>minD)res.push(p)}
+  if(res.length>3&&Math.hypot(res[0][0]-res[res.length-1][0],res[0][1]-res[res.length-1][1])<minD)res.pop();
+  return {pts:res,closed};
+}
+function trace(f,w,h){
+  let s=-1;for(let i=0;i<w*h;i++)if(f(i)){s=i;break}
+  if(s<0)return null;
+  const dirs=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+  const inn=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&f(y*w+x);
+  let x=s%w,y=(s-x)/w,d=7;const out=[[x,y]];const sx=x,sy=y;
+  for(let n=0;n<w*h*2;n++){
+    let found=false;
+    for(let k=0;k<8;k++){const nd=(d+6+k)%8;const nx=x+dirs[nd][0],ny=y+dirs[nd][1];
+      if(inn(nx,ny)){x=nx;y=ny;d=nd;found=true;break}}
+    if(!found||(x===sx&&y===sy))break;
+    out.push([x,y]);
+  }
+  return out;
+}
+function hull(P){
+  P=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const lo=[],up=[];
+  for(const p of P){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
+  for(let i=P.length-1;i>=0;i--){const p=P[i];while(up.length>1&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}
+  return lo.slice(0,-1).concat(up.slice(0,-1));
+}
+function rdp(ring,eps){
+  if(ring.length<4)return ring;
+  // 閉じた輪：いちばん遠い2点で2つに分けて単純化
+  let a=0,b=0,bd=-1;const p0=ring[0];
+  for(let i=0;i<ring.length;i++){const d=(ring[i][0]-p0[0])**2+(ring[i][1]-p0[1])**2;if(d>bd){bd=d;b=i}}
+  const seg=(pts)=>{
+    if(pts.length<3)return pts;
+    const [x1,y1]=pts[0],[x2,y2]=pts[pts.length-1];const L=Math.hypot(x2-x1,y2-y1)||1;
+    let m=0,mi=0;for(let i=1;i<pts.length-1;i++){const d=Math.abs((x2-x1)*(y1-pts[i][1])-(x1-pts[i][0])*(y2-y1))/L;if(d>m){m=d;mi=i}}
+    if(m<=eps)return [pts[0],pts[pts.length-1]];
+    const l=seg(pts.slice(0,mi+1)),r=seg(pts.slice(mi));return l.slice(0,-1).concat(r);
+  };
+  const A=seg(ring.slice(a,b+1)),B=seg(ring.slice(b).concat([ring[0]]));
+  return A.slice(0,-1).concat(B.slice(0,-1));
+}
+window.__detectRed=detectRed;
+
+let shot=null; // {img, sw, sh}
+const ovEl=$('ov');
+function placeOverlay(){
+  if(!shot)return;
+  const W=$('mapwrap').clientWidth,H=$('mapwrap').clientHeight;
+  const sc=Math.min(W/shot.iw,H/shot.ih);
+  shot.sc=sc;shot.left=(W-shot.iw*sc)/2;shot.top=(H-shot.ih*sc)/2;
+  ovEl.style.width=shot.iw*sc+'px';ovEl.style.height=shot.ih*sc+'px';
+  ovEl.style.left=shot.left+'px';ovEl.style.top=shot.top+'px';
+}
+$('shot').onclick=()=>$('file').click();
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const url=URL.createObjectURL(f);const img=new Image();
+  img.onload=()=>{
+    shot={img,iw:img.naturalWidth,ih:img.naturalHeight};
+    // 先に赤い線を読む
+    const MAX=700,k=Math.min(1,MAX/Math.max(shot.iw,shot.ih));
+    const cw=Math.round(shot.iw*k),ch=Math.round(shot.ih*k);
+    const cv=document.createElement('canvas');cv.width=cw;cv.height=ch;
+    const cx=cv.getContext('2d');cx.drawImage(img,0,0,cw,ch);
+    const r=detectRed(cx.getImageData(0,0,cw,ch).data,cw,ch);
+    if(!r){toast('赤い枠が見つかりませんでした');shot=null;$('file').value='';return}
+    shot.det=r.pts.map(([x,y])=>[x/k,y/k]);shot.closed=r.closed;
+    ovEl.src=url;ovEl.style.display='block';ovEl.style.opacity=$('op').value/100;
+    placeOverlay();
+    $('align').classList.add('on');$('hint').style.display='none';
+  };
+  img.src=url;
+};
+$('op').oninput=e=>ovEl.style.opacity=e.target.value/100;
+window.addEventListener('resize',placeOverlay);
+function endAlign(){$('align').classList.remove('on');ovEl.style.display='none';$('file').value='';update()}
+$('al-cancel').onclick=()=>{shot=null;endAlign()};
+$('al-ok').onclick=()=>{
+  const proj=window.__proj&&window.__proj();
+  if(!proj||!shot){toast('地図の準備ができていません。もう一度押してください');return}
+  path.clear();
+  shot.det.forEach(([x,y])=>path.push(proj.fromContainerPixelToLatLng(new google.maps.Point(shot.left+x*shot.sc,shot.top+y*shot.sc))));
+  const n=path.getLength();shot=null;endAlign();
+  toast(`角を ${n} 点読み取りました。ずれている点はドラッグで直してください`);
 };
 if(saved?.name)$('name').value=saved.name;
 }
